@@ -2,7 +2,7 @@
 
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { MapContainer, Marker, Polyline, TileLayer, Tooltip, useMap, useMapEvents } from "react-leaflet";
 import type { LatLng } from "@/lib/types";
 
@@ -96,6 +96,69 @@ function MapClickHandler({ onClick }: { onClick?: (p: LatLng) => void }) {
   return null;
 }
 
+/** Smoothly interpolates marker position changes instead of jumping on each GPS ping. */
+function SmoothMarker({
+  marker,
+  icon,
+}: {
+  marker: MapMarker;
+  icon: L.DivIcon;
+}) {
+  const markerRef = useRef<L.Marker | null>(null);
+  const currentPosRef = useRef<LatLng>(marker.position);
+
+  useEffect(() => {
+    const leafletMarker = markerRef.current;
+    if (!leafletMarker) {
+      currentPosRef.current = marker.position;
+      return;
+    }
+
+    const from = currentPosRef.current;
+    const to = marker.position;
+    if (from.lat === to.lat && from.lng === to.lng) return;
+
+    const durationMs = 800;
+    const start = performance.now();
+    let rafId = 0;
+
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const lat = from.lat + (to.lat - from.lat) * eased;
+      const lng = from.lng + (to.lng - from.lng) * eased;
+      currentPosRef.current = { lat, lng };
+      leafletMarker.setLatLng([lat, lng]);
+      if (t < 1) rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [marker.position.lat, marker.position.lng]);
+
+  return (
+    <Marker
+      ref={markerRef}
+      position={[currentPosRef.current.lat, currentPosRef.current.lng]}
+      icon={icon}
+      eventHandlers={marker.onClick ? { click: marker.onClick } : undefined}
+    >
+      {marker.tooltip && (
+        <Tooltip
+          permanent
+          interactive
+          direction="top"
+          offset={[0, -20]}
+          className="lanka-map-label"
+          eventHandlers={marker.onClick ? { click: marker.onClick } : undefined}
+        >
+          <span className="cursor-pointer">{marker.tooltip}</span>
+        </Tooltip>
+      )}
+    </Marker>
+  );
+}
+
 export default function LeafletMap({ center, zoom = 14, markers = [], userPin, route, fitTo, className }: MapViewProps) {
   const icons = useMemo(() => new Map<string, L.DivIcon>(), []);
   const getIcon = (m: MapMarker) => {
@@ -120,29 +183,40 @@ export default function LeafletMap({ center, zoom = 14, markers = [], userPin, r
       {userPin?.draggable && userPin.onChange && <MapClickHandler onClick={userPin.onChange} />}
       {fitTo && fitTo.length > 1 ? <FitBounds points={fitTo} /> : <Recenter center={center} zoom={zoom} />}
       {route && route.length > 1 && (
-        <Polyline positions={route.map((p) => [p.lat, p.lng])} pathOptions={{ color: "#1E3A8A", weight: 4, dashArray: "8 8" }} />
+        <Polyline
+          positions={route.map((p) => [p.lat, p.lng])}
+          pathOptions={
+            route.length > 2
+              ? { color: "#2563EB", weight: 5, opacity: 0.85 }
+              : { color: "#1E3A8A", weight: 4, dashArray: "8 8" }
+          }
+        />
       )}
-      {markers.map((m) => (
-        <Marker
-          key={m.id}
-          position={[m.position.lat, m.position.lng]}
-          icon={getIcon(m)}
-          eventHandlers={m.onClick ? { click: m.onClick } : undefined}
-        >
-          {m.tooltip && (
-            <Tooltip
-              permanent
-              interactive
-              direction="top"
-              offset={[0, -20]}
-              className="lanka-map-label"
-              eventHandlers={m.onClick ? { click: m.onClick } : undefined}
-            >
-              <span className="cursor-pointer">{m.tooltip}</span>
-            </Tooltip>
-          )}
-        </Marker>
-      ))}
+      {markers.map((m) =>
+        m.kind === "vehicle" ? (
+          <SmoothMarker key={m.id} marker={m} icon={getIcon(m)} />
+        ) : (
+          <Marker
+            key={m.id}
+            position={[m.position.lat, m.position.lng]}
+            icon={getIcon(m)}
+            eventHandlers={m.onClick ? { click: m.onClick } : undefined}
+          >
+            {m.tooltip && (
+              <Tooltip
+                permanent
+                interactive
+                direction="top"
+                offset={[0, -20]}
+                className="lanka-map-label"
+                eventHandlers={m.onClick ? { click: m.onClick } : undefined}
+              >
+                <span className="cursor-pointer">{m.tooltip}</span>
+              </Tooltip>
+            )}
+          </Marker>
+        )
+      )}
       {userPin && (
         <Marker
           position={[userPin.position.lat, userPin.position.lng]}

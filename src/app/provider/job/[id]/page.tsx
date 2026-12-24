@@ -21,6 +21,7 @@ import { apiFetch, getSocket, mapJob, type BackendJob } from "@/lib/api";
 import { IS_DEMO } from "@/lib/config";
 import { formatLKR, haversineKm } from "@/lib/pricing";
 import { useStore } from "@/lib/store";
+import { useLiveRoute } from "@/lib/use-live-route";
 import type { QuoteItem } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -45,7 +46,13 @@ export default function ProviderJobPage() {
     const sock = getSocket();
     sock.emit("join:job", id);
     const onStatus = (updated: BackendJob) => {
-      if (updated.id === id) store.updateJob(id, mapJob(updated));
+      if (updated.id === id) {
+        const prev = store.jobs[id]?.status;
+        store.updateJob(id, mapJob(updated));
+        if (prev === "EN_ROUTE" && updated.status === "ARRIVED") {
+          toast.success("Arrived within 100m! Customer has been notified automatically.");
+        }
+      }
     };
     const onQuote = (updated: BackendJob) => {
       if (updated.id === id) store.updateJob(id, mapJob(updated));
@@ -93,6 +100,8 @@ export default function ProviderJobPage() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job?.status, id]);
+
+  const liveRoute = useLiveRoute(job?.providerLocation, job?.customerLocation, Boolean(job && job.status !== "COMPLETED" && job.status !== "CANCELLED"));
 
   if (!store.hydrated) return <Skeleton className="m-4 h-96" />;
   if (!job) {
@@ -193,14 +202,19 @@ export default function ProviderJobPage() {
             </Alert>
           )}
 
-          <div className="h-52 overflow-hidden rounded-xl border">
+          <div className="relative h-52 overflow-hidden rounded-xl border">
             <MapView
               center={job.customerLocation}
               fitTo={[job.customerLocation, job.providerLocation]}
               markers={[{ id: "veh", position: job.providerLocation, kind: "vehicle" }]}
               userPin={{ position: job.customerLocation }}
-              route={[job.providerLocation, job.customerLocation]}
+              route={liveRoute.polyline.length > 1 ? liveRoute.polyline : [job.providerLocation, job.customerLocation]}
             />
+            {job.status === "EN_ROUTE" && liveRoute.durationMin !== null && liveRoute.distanceKm !== null && (
+              <div className="absolute top-2.5 left-2.5 z-[400] rounded-lg bg-background/95 px-2.5 py-1.5 text-xs font-semibold shadow">
+                {liveRoute.durationMin} min · {liveRoute.distanceKm.toFixed(1)} km
+              </div>
+            )}
           </div>
 
           {job.status === "EN_ROUTE" && (

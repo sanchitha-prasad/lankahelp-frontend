@@ -17,6 +17,7 @@ import { apiFetch, getSocket, mapJob, mapProvider, type BackendJob } from "@/lib
 import { getProvider } from "@/lib/mock-data";
 import { etaMinutes, haversineKm } from "@/lib/pricing";
 import { useStore } from "@/lib/store";
+import { useLiveRoute } from "@/lib/use-live-route";
 import type { Job, Provider } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -62,10 +63,11 @@ export default function PublicTrackPage() {
     };
   }, [apiJob?.id]);
 
-  if (!store.hydrated || (!apiJob && !loaded)) return <Skeleton className="m-4 h-96" />;
-
   const job = apiJob ?? Object.values(store.jobs).find((j) => j.trackToken === token);
   const provider = apiProvider ?? (job ? getProvider(job.providerId) : undefined);
+  const liveRoute = useLiveRoute(job?.providerLocation, job?.customerLocation, Boolean(job));
+
+  if (!store.hydrated || (!apiJob && !loaded)) return <Skeleton className="m-4 h-96" />;
 
   if (!job || !provider) {
     return (
@@ -85,7 +87,7 @@ export default function PublicTrackPage() {
     );
   }
 
-  const d = haversineKm(job.providerLocation, job.customerLocation);
+  const d = liveRoute.distanceKm ?? haversineKm(job.providerLocation, job.customerLocation);
 
   return (
     <div className="flex h-dvh flex-col">
@@ -97,7 +99,7 @@ export default function PublicTrackPage() {
             fitTo={[job.customerLocation, job.providerLocation]}
             markers={[{ id: "veh", position: job.providerLocation, kind: "vehicle" }]}
             userPin={{ position: job.customerLocation }}
-            route={[job.providerLocation, job.customerLocation]}
+            route={liveRoute.polyline.length > 1 ? liveRoute.polyline : [job.providerLocation, job.customerLocation]}
           />
           <Badge className="absolute top-3 left-3 z-[400] bg-primary px-3 py-1.5 text-xs">
             Read-only family safety view

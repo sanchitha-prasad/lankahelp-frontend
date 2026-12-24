@@ -22,6 +22,7 @@ import { useT } from "@/lib/i18n";
 import { getProvider } from "@/lib/mock-data";
 import { etaMinutes, formatLKR, haversineKm } from "@/lib/pricing";
 import { useStore } from "@/lib/store";
+import { useLiveRoute } from "@/lib/use-live-route";
 import type { Job, Provider, Service } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -93,7 +94,7 @@ export default function JobPage() {
 
   // Demo simulation: move provider toward customer while EN_ROUTE
   useEffect(() => {
-    if (!job || job.status !== "EN_ROUTE") return;
+    if (!IS_DEMO || !job || job.status !== "EN_ROUTE") return;
     const iv = setInterval(() => {
       const cur = store.jobs[id];
       if (!cur || cur.status !== "EN_ROUTE") return;
@@ -112,10 +113,13 @@ export default function JobPage() {
 
   // Demo: auto move from ACCEPTED → EN_ROUTE
   useEffect(() => {
-    if (job?.status !== "ACCEPTED") return;
+    if (!IS_DEMO || job?.status !== "ACCEPTED") return;
     const tm = setTimeout(() => store.updateJob(id, { status: "EN_ROUTE" }), 1500);
     return () => clearTimeout(tm);
   }, [job?.status, id, store]);
+
+  const showMap = job ? !["COMPLETED", "CANCELLED"].includes(job.status) : false;
+  const liveRoute = useLiveRoute(job?.providerLocation, job?.customerLocation, showMap);
 
   if (!store.hydrated || (!job && !loadedApi)) return <Skeleton className="m-4 h-96" />;
   if (!job || !provider || !service) {
@@ -126,8 +130,8 @@ export default function JobPage() {
     );
   }
 
-  const d = haversineKm(job.providerLocation, job.customerLocation);
-  const showMap = !["COMPLETED", "CANCELLED"].includes(job.status);
+  const d = liveRoute.distanceKm ?? haversineKm(job.providerLocation, job.customerLocation);
+  const etaMin = liveRoute.durationMin ?? etaMinutes(d);
   const quotePending = job.quote?.status === "PENDING";
 
   return (
@@ -141,13 +145,13 @@ export default function JobPage() {
               fitTo={[job.customerLocation, job.providerLocation]}
               markers={[{ id: "veh", position: job.providerLocation, kind: "vehicle" }]}
               userPin={{ position: job.customerLocation }}
-              route={[job.providerLocation, job.customerLocation]}
+              route={liveRoute.polyline.length > 1 ? liveRoute.polyline : [job.providerLocation, job.customerLocation]}
             />
             {job.status === "EN_ROUTE" && (
               <div className="absolute top-3 left-3 z-[400] rounded-xl bg-background/95 px-3 py-2 shadow-lg">
                 <p className="text-xs text-muted-foreground">ETA</p>
                 <p className="text-lg font-bold">
-                  {etaMinutes(d)} {t("min")} <span className="text-sm font-normal text-muted-foreground">· {d.toFixed(1)} km</span>
+                  {etaMin} {t("min")} <span className="text-sm font-normal text-muted-foreground">· {d.toFixed(1)} km</span>
                 </p>
               </div>
             )}
