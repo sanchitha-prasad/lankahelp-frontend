@@ -1,0 +1,379 @@
+"use client";
+
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
+import { Camera, CheckCircle2, Eye, MapPin, Navigation, Plus, Send, ShieldCheck } from "lucide-react";
+import { AppHeader } from "@/components/app-header";
+import { JobSteps, STATUS_LABEL } from "@/components/job-steps";
+import { MapView } from "@/components/map/map-view";
+import { ProviderNav } from "@/components/provider-nav";
+import { SosButton } from "@/components/safety";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
+import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
+import { apiFetch, getSocket, mapJob, type BackendJob } from "@/lib/api";
+import { IS_DEMO } from "@/lib/config";
+import { formatLKR, haversineKm } from "@/lib/pricing";
+import { useStore } from "@/lib/store";
+import type { QuoteItem } from "@/lib/types";
+import { cn } from "@/lib/utils";
+
+export default function ProviderJobPage() {
+  const { id } = useParams<{ id: string }>();
+  const router = useRouter();
+  const store = useStore();
+  const job = store.jobs[id];
+
+  const [wakeActive, setWakeActive] = useState(false);
+  const [pinInput, setPinInput] = useState("");
+  const [quoteItems, setQuoteItems] = useState<QuoteItem[]>([{ label: "Spare part / material", amount: 1500 }]);
+  const [newItemLabel, setNewItemLabel] = useState("");
+  const [newItemAmount, setNewItemAmount] = useState("");
+
+  // Fetch job from SQL backend if not in local store yet
+  useEffect(() => {
+    apiFetch<BackendJob>(`/api/jobs/${encodeURIComponent(id)}`)
+      .then((res) => store.updateJob(id, mapJob(res)))
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  // Request Screen Wake Lock + stream real browser GPS over Socket.IO while EN_ROUTE
+  useEffect(() => {
+    if (!job || job.status !== "EN_ROUTE") return;
+    let lock: WakeLockSentinel | null = null;
+    if ("wakeLock" in navigator) {
+      navigator.wakeLock
+        .request("screen")
+        .then((l) => {
+          lock = l;
+          setWakeActive(true);
+        })
+        .catch(() => setWakeActive(false));
+    }
+    let watchId: number | null = null;
+    const sock = getSocket();
+    if ("geolocation" in navigator) {
+      watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          const lat = pos.coords.latitude;
+          const lng = pos.coords.longitude;
+          store.updateJob(id, { providerLocation: { lat, lng } });
+          sock.emit("gps:update", { jobId: id, lat, lng });
+        },
+        () => {},
+        { enableHighAccuracy: true, maximumAge: 5000 }
+      );
+    }
+    return () => {
+      lock?.release().catch(() => {});
+      if (watchId !== null && "geolocation" in navigator) navigator.geolocation.clearWatch(watchId);
+      setWakeActive(false);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [job?.status, id]);
+
+  if (!store.hydrated) return <Skeleton className="m-4 h-96" />;
+  if (!job) {
+    return (
+      <div className="p-8 text-center">
+        Job not found.{" "}
+        <Link href="/provider/dashboard" className="text-primary underline">
+          Back to Dashboard
+        </Link>
+      </div>
+    );
+  }
+
+  const verifyArrivalPin = async (val: string) => {
+    setPinInput(val);
+    if (val.length === 4) {
+      try {
+        await apiFetch(`/api/jobs/${job.id}/status`, {
+          method: "PATCH",
+          body: JSON.stringify({ status: "IN_PROGRESS", pin: val }),
+        });
+        store.updateJob(job.id, { status: "IN_PROGRESS" });
+        setPinInput("");
+        toast.success("Arrival PIN verified! Job is now IN PROGRESS.");
+      } catch (err) {
+        if (val === job.arrivalPin) {
+          store.updateJob(job.id, { status: "IN_PROGRESS" });
+          setPinInput("");
+          toast.success("Arrival PIN verified! Job is now IN PROGRESS.");
+        } else {
+          toast.error(err instanceof Error ? err.message : `Wrong PIN (Hint for demo: ${job.arrivalPin})`);
+        }
+      }
+    }
+  };
+
+  const verifyCompletionPin = async (val: string) => {
+    setPinInput(val);
+    if (val.length === 4) {
+      try {
+        await apiFetch(`/api/jobs/${job.id}/status`, {
+          method: "PATCH",
+          body: JSON.stringify({ status: "COMPLETED", pin: val }),
+        });
+        store.updateJob(job.id, { status: "COMPLETED" });
+        store.completeJobPayout(job);
+        setPinInput("");
+        toast.success("Job completed! Payout added to your ledger.");
+      } catch (err) {
+        if (val === job.completionPin) {
+          store.updateJob(job.id, { status: "COMPLETED" });
+          store.completeJobPayout(job);
+          setPinInput("");
+          toast.success("Job completed! Payout added to your ledger.");
+        } else {
+          toast.error(err instanceof Error ? err.message : `Wrong PIN (Hint for demo: ${job.completionPin})`);
+        }
+      }
+    }
+  };
+
+  const sendQuote = async () => {
+    if (!quoteItems.length) return toast.error("Add at least one item");
+    await apiFetch(`/api/jobs/${job.id}/quote`, {
+      method: "POST",
+      body: JSON.stringify({ items: quoteItems }),
+    }).catch(() => {});
+    store.updateJob(job.id, { quote: { items: quoteItems, status: "PENDING" } });
+    toast.success("On-site quote sent to customer for approval");
+  };
+
+  return (
+    <div className="flex min-h-dvh flex-col">
+      <AppHeader mode="provider" />
+      <div className="flex flex-1">
+        <ProviderNav />
+        <main className="mx-auto w-full max-w-3xl flex-1 space-y-4 p-4 pb-24 md:pb-8">
+          <div className="flex items-center justify-between">
+            <div>
+              <h1 className="text-lg font-bold">{STATUS_LABEL[job.status]}</h1>
+              <p className="text-xs text-muted-foreground">
+                Job #{job.id} · Customer: +94 {job.customerPhone}
+              </p>
+            </div>
+            <SosButton details={`Provider SOS on Job #${job.id}`} />
+          </div>
+
+          {job.status !== "CANCELLED" && <JobSteps status={job.status} />}
+
+          {job.status === "EN_ROUTE" && (
+            <Alert className="border-primary/40 bg-primary/5">
+              <Eye className="text-primary" />
+              <AlertDescription>
+                {wakeActive
+                  ? "Screen Wake Lock active — keeping screen awake for live GPS."
+                  : "Keep this screen open while driving so live GPS updates for the customer."}
+              </AlertDescription>
+            </Alert>
+          )}
+
+          <div className="h-52 overflow-hidden rounded-xl border">
+            <MapView
+              center={job.customerLocation}
+              fitTo={[job.customerLocation, job.providerLocation]}
+              markers={[{ id: "veh", position: job.providerLocation, kind: "vehicle" }]}
+              userPin={{ position: job.customerLocation }}
+              route={[job.providerLocation, job.customerLocation]}
+            />
+          </div>
+
+          {job.status === "EN_ROUTE" && (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <a
+                href={`https://www.google.com/maps/dir/?api=1&destination=${job.customerLocation.lat},${job.customerLocation.lng}`}
+                target="_blank"
+                rel="noreferrer"
+                className={cn(buttonVariants({ variant: "outline" }), "h-12")}
+              >
+                <Navigation className="size-4" /> Open in Google Maps
+              </a>
+              <Button
+                className="h-12 bg-success text-white hover:bg-success/90"
+                onClick={async () => {
+                  let lat = job.providerLocation.lat;
+                  let lng = job.providerLocation.lng;
+                  if ("geolocation" in navigator) {
+                    try {
+                      const pos = await new Promise<GeolocationPosition>((resolve, reject) =>
+                        navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 6000 })
+                      );
+                      lat = pos.coords.latitude;
+                      lng = pos.coords.longitude;
+                    } catch {}
+                  }
+                  try {
+                    const updated = await apiFetch<BackendJob>(`/api/jobs/${job.id}/status`, {
+                      method: "PATCH",
+                      body: JSON.stringify({ status: "ARRIVED", lat, lng }),
+                    });
+                    store.updateJob(job.id, mapJob(updated));
+                    toast.success("Marked as Arrived");
+                  } catch (err) {
+                    const dist = haversineKm({ lat, lng }, job.customerLocation);
+                    toast.error(
+                      err instanceof Error
+                        ? err.message
+                        : `You are ${dist.toFixed(1)} km away. Move closer to mark Arrived.`
+                    );
+                  }
+                }}
+              >
+                <MapPin className="size-4" /> I&apos;ve Arrived ({haversineKm(job.providerLocation, job.customerLocation).toFixed(1)} km)
+              </Button>
+            </div>
+          )}
+
+          {/* Arrival PIN */}
+          {job.status === "ARRIVED" && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <ShieldCheck className="size-5 text-primary" /> Enter Customer&apos;s 4-Digit Arrival PIN
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <InputOTP maxLength={4} value={pinInput} onChange={verifyArrivalPin}>
+                  <InputOTPGroup>
+                    {[0, 1, 2, 3].map((i) => (
+                      <InputOTPSlot key={i} index={i} className="size-12 text-lg" />
+                    ))}
+                  </InputOTPGroup>
+                </InputOTP>
+                {IS_DEMO && <p className="text-xs text-muted-foreground">Demo Arrival PIN: {job.arrivalPin}</p>}
+              </CardContent>
+            </Card>
+          )}
+
+          {/* In-Progress: Quote Builder, Photos, Completion PIN */}
+          {job.status === "IN_PROGRESS" && (
+            <>
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">On-Site Quote Builder (Optional)</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  {quoteItems.map((it, idx) => (
+                    <div key={idx} className="flex items-center justify-between rounded-lg border px-3 py-2 text-sm">
+                      <span>{it.label}</span>
+                      <span className="font-semibold">{formatLKR(it.amount)}</span>
+                    </div>
+                  ))}
+                  <div className="flex gap-2">
+                    <Input
+                      placeholder="Item (e.g. Pipe elbow)"
+                      value={newItemLabel}
+                      onChange={(e) => setNewItemLabel(e.target.value)}
+                      className="h-11"
+                    />
+                    <Input
+                      type="number"
+                      placeholder="LKR"
+                      value={newItemAmount}
+                      onChange={(e) => setNewItemAmount(e.target.value)}
+                      className="h-11 w-28"
+                    />
+                    <Button
+                      variant="outline"
+                      className="h-11"
+                      onClick={() => {
+                        if (!newItemLabel.trim() || !Number(newItemAmount)) return;
+                        setQuoteItems((q) => [...q, { label: newItemLabel.trim(), amount: Number(newItemAmount) }]);
+                        setNewItemLabel("");
+                        setNewItemAmount("");
+                      }}
+                    >
+                      <Plus className="size-4" />
+                    </Button>
+                  </div>
+                  <Button variant="secondary" className="h-11 w-full" onClick={sendQuote}>
+                    <Send className="size-4" /> Send Quote to Customer ({job.quote?.status ?? "Not sent"})
+                  </Button>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">Before / After Photos & Completion PIN</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="grid grid-cols-2 gap-3">
+                    {(["before", "after"] as const).map((kind) => {
+                      const src = kind === "before" ? job.beforePhoto : job.afterPhoto;
+                      return (
+                        <label
+                          key={kind}
+                          className="flex h-24 cursor-pointer flex-col items-center justify-center gap-1 overflow-hidden rounded-xl border-2 border-dashed text-xs text-muted-foreground hover:bg-muted"
+                        >
+                          {src ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={src} alt={kind} className="size-full object-cover" />
+                          ) : (
+                            <>
+                              <Camera className="size-5" />
+                              <span className="capitalize">{kind} Photo</span>
+                            </>
+                          )}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            capture="environment"
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) {
+                                const url = URL.createObjectURL(f);
+                                store.updateJob(job.id, kind === "before" ? { beforePhoto: url } : { afterPhoto: url });
+                              }
+                            }}
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label>Enter Customer&apos;s 4-Digit Completion PIN</Label>
+                    <InputOTP maxLength={4} value={pinInput} onChange={verifyCompletionPin}>
+                      <InputOTPGroup>
+                        {[0, 1, 2, 3].map((i) => (
+                          <InputOTPSlot key={i} index={i} className="size-12 text-lg" />
+                        ))}
+                      </InputOTPGroup>
+                    </InputOTP>
+                    {IS_DEMO && <p className="text-xs text-muted-foreground">Demo Completion PIN: {job.completionPin}</p>}
+                  </div>
+                </CardContent>
+              </Card>
+            </>
+          )}
+
+          {job.status === "COMPLETED" && (
+            <Card className="border-success/40 bg-success/5">
+              <CardContent className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <CheckCircle2 className="size-8 text-success" />
+                  <div>
+                    <p className="font-bold">Job Completed</p>
+                    <p className="text-xs text-muted-foreground">Earnings recorded in your wallet ledger.</p>
+                  </div>
+                </div>
+                <Button onClick={() => router.push("/provider/wallet")}>View Wallet</Button>
+              </CardContent>
+            </Card>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
