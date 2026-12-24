@@ -36,11 +36,26 @@ export default function ProviderJobPage() {
   const [newItemLabel, setNewItemLabel] = useState("");
   const [newItemAmount, setNewItemAmount] = useState("");
 
-  // Fetch job from SQL backend if not in local store yet
+  // Fetch job from SQL backend & subscribe to real-time Socket.IO updates
   useEffect(() => {
     apiFetch<BackendJob>(`/api/jobs/${encodeURIComponent(id)}`)
       .then((res) => store.updateJob(id, mapJob(res)))
       .catch(() => {});
+
+    const sock = getSocket();
+    sock.emit("join:job", id);
+    const onStatus = (updated: BackendJob) => {
+      if (updated.id === id) store.updateJob(id, mapJob(updated));
+    };
+    const onQuote = (updated: BackendJob) => {
+      if (updated.id === id) store.updateJob(id, mapJob(updated));
+    };
+    sock.on("job:status", onStatus);
+    sock.on("job:quote", onQuote);
+    return () => {
+      sock.off("job:status", onStatus);
+      sock.off("job:quote", onQuote);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
