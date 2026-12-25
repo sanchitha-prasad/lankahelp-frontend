@@ -32,6 +32,9 @@ export default function ProviderJobPage() {
   const job = store.jobs[id];
 
   const [wakeActive, setWakeActive] = useState(false);
+  const [gpsState, setGpsState] = useState<"locating" | "ok" | "denied" | "error">("locating");
+  const [gpsAccuracy, setGpsAccuracy] = useState<number | null>(null);
+  const [gpsRetry, setGpsRetry] = useState(0);
   const [pinInput, setPinInput] = useState("");
   const [quoteItems, setQuoteItems] = useState<QuoteItem[]>([{ label: "Spare part / material", amount: 1500 }]);
   const [newItemLabel, setNewItemLabel] = useState("");
@@ -82,16 +85,23 @@ export default function ProviderJobPage() {
     let watchId: number | null = null;
     const sock = getSocket();
     if ("geolocation" in navigator) {
+      setGpsState("locating");
       watchId = navigator.geolocation.watchPosition(
         (pos) => {
           const lat = pos.coords.latitude;
           const lng = pos.coords.longitude;
+          setGpsState("ok");
+          setGpsAccuracy(Math.round(pos.coords.accuracy));
           store.updateJob(id, { providerLocation: { lat, lng } });
           sock.emit("gps:update", { jobId: id, lat, lng });
         },
-        () => {},
-        { enableHighAccuracy: true, maximumAge: 5000 }
+        (err) => {
+          setGpsState(err.code === err.PERMISSION_DENIED ? "denied" : "error");
+        },
+        { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
       );
+    } else {
+      setGpsState("error");
     }
     return () => {
       lock?.release().catch(() => {});
@@ -99,7 +109,7 @@ export default function ProviderJobPage() {
       setWakeActive(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [job?.status, id]);
+  }, [job?.status, id, gpsRetry]);
 
   const liveRoute = useLiveRoute(job?.providerLocation, job?.customerLocation, Boolean(job && job.status !== "COMPLETED" && job.status !== "CANCELLED"));
 
@@ -192,14 +202,43 @@ export default function ProviderJobPage() {
           {job.status !== "CANCELLED" && <JobSteps status={job.status} />}
 
           {job.status === "EN_ROUTE" && (
-            <Alert className="border-primary/40 bg-primary/5">
-              <Eye className="text-primary" />
-              <AlertDescription>
-                {wakeActive
-                  ? "Screen Wake Lock active — keeping screen awake for live GPS."
-                  : "Keep this screen open while driving so live GPS updates for the customer."}
-              </AlertDescription>
-            </Alert>
+            <div className="space-y-2">
+              <Alert className="border-primary/40 bg-primary/5">
+                <Eye className="text-primary" />
+                <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    {wakeActive
+                      ? "Screen Wake Lock active — keeping screen awake for live GPS."
+                      : "Keep this screen open while driving so live GPS updates for the customer."}
+                  </span>
+                  {gpsState === "ok" && (
+                    <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                      GPS active{gpsAccuracy !== null ? ` (±${gpsAccuracy} m)` : ""}
+                    </span>
+                  )}
+                  {gpsState === "locating" && (
+                    <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-400">
+                      Acquiring GPS…
+                    </span>
+                  )}
+                </AlertDescription>
+              </Alert>
+              {(gpsState === "denied" || gpsState === "error") && (
+                <Alert variant="destructive">
+                  <MapPin className="size-4" />
+                  <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      {gpsState === "denied"
+                        ? "Location permission is blocked. Allow Location in your browser address bar so live GPS works."
+                        : "Unable to read GPS right now. Turn on device Location/GPS and try again."}
+                    </span>
+                    <Button size="sm" variant="outline" onClick={() => setGpsRetry((n) => n + 1)}>
+                      Retry GPS
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              )}
+            </div>
           )}
 
           <div className="relative h-52 overflow-hidden rounded-xl border">
