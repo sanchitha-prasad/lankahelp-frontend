@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { Check, Languages, LogOut, Monitor, Moon, ShieldCheck, Sun, UserCog } from "lucide-react";
+import { PwaInstallButton } from "@/components/pwa-install";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -45,6 +46,7 @@ export function AppHeader({ mode = "customer" }: { mode?: "customer" | "provider
       </Link>
 
       <div className="ml-auto flex items-center gap-1">
+        <PwaInstallButton />
         <DropdownMenu>
           <DropdownMenuTrigger
             className={cn(buttonVariants({ variant: "ghost", size: "icon-lg" }))}
