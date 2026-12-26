@@ -33,9 +33,10 @@ export default function ProviderJobPage() {
   const job = store.jobs[id];
 
   const [wakeActive, setWakeActive] = useState(false);
-  const [gpsState, setGpsState] = useState<"locating" | "ok" | "coarse" | "denied" | "error">("locating");
+  const [gpsState, setGpsState] = useState<"locating" | "ok" | "coarse" | "desktop" | "denied" | "error">("locating");
   const [gpsAccuracy, setGpsAccuracy] = useState<number | null>(null);
   const [gpsRetry, setGpsRetry] = useState(0);
+  const [forceDesktopGps, setForceDesktopGps] = useState(false);
   const [mapExpanded, setMapExpanded] = useState(false);
   const [pinInput, setPinInput] = useState("");
   const [quoteItems, setQuoteItems] = useState<QuoteItem[]>([{ label: "Spare part / material", amount: 1500 }]);
@@ -84,6 +85,15 @@ export default function ProviderJobPage() {
         })
         .catch(() => setWakeActive(false));
     }
+    const isMobile = /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent);
+    if (!isMobile && !forceDesktopGps) {
+      setGpsState("desktop");
+      return () => {
+        lock?.release().catch(() => {});
+        setWakeActive(false);
+      };
+    }
+
     let watchId: number | null = null;
     const sock = getSocket();
     if ("geolocation" in navigator) {
@@ -92,8 +102,8 @@ export default function ProviderJobPage() {
         (pos) => {
           const acc = Math.round(pos.coords.accuracy);
           setGpsAccuracy(acc);
-          // Ignore coarse desktop Wi-Fi/IP fixes (> 500 m) so km & ETA stay on the provider's saved workshop pin
-          if (pos.coords.accuracy > 500) {
+          // Ignore coarse Wi-Fi/IP fixes (> 80 m) so km & ETA stay on the confirmed starting pin
+          if (pos.coords.accuracy > 80) {
             setGpsState("coarse");
             return;
           }
@@ -117,7 +127,7 @@ export default function ProviderJobPage() {
       setWakeActive(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [job?.status, id, gpsRetry]);
+  }, [job?.status, id, gpsRetry, forceDesktopGps]);
 
   const isEmergency = job ? (CATEGORIES.find((c) => c.id === job.categoryId)?.emergency ?? false) : true;
   const showMap = Boolean(job && job.status !== "COMPLETED" && job.status !== "CANCELLED" && (isEmergency || mapExpanded));
@@ -231,9 +241,17 @@ export default function ProviderJobPage() {
                       GPS active{gpsAccuracy !== null ? ` (±${gpsAccuracy} m)` : ""}
                     </span>
                   )}
+                  {gpsState === "desktop" && (
+                    <span className="flex items-center gap-2 rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-primary">
+                      Computer mode · Using confirmed starting pin
+                      <button type="button" onClick={() => setForceDesktopGps(true)} className="underline">
+                        Use browser GPS
+                      </button>
+                    </span>
+                  )}
                   {gpsState === "coarse" && (
                     <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-400">
-                      Using workshop pin (Wi-Fi ±{gpsAccuracy ? `${(gpsAccuracy / 1000).toFixed(1)} km` : ">500 m"} ignored)
+                      Using starting pin (Wi-Fi ±{gpsAccuracy ? `${gpsAccuracy} m` : ">80 m"} ignored)
                     </span>
                   )}
                   {gpsState === "locating" && (
@@ -315,13 +333,16 @@ export default function ProviderJobPage() {
                 onClick={async () => {
                   let lat = job.providerLocation.lat;
                   let lng = job.providerLocation.lng;
-                  if ("geolocation" in navigator) {
+                  const isMobile = /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent);
+                  if ((isMobile || forceDesktopGps) && "geolocation" in navigator) {
                     try {
                       const pos = await new Promise<GeolocationPosition>((resolve, reject) =>
                         navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 6000 })
                       );
-                      lat = pos.coords.latitude;
-                      lng = pos.coords.longitude;
+                      if (pos.coords.accuracy <= 80) {
+                        lat = pos.coords.latitude;
+                        lng = pos.coords.longitude;
+                      }
                     } catch {}
                   }
                   try {
