@@ -39,7 +39,7 @@ export default function ProviderJobPage() {
   const [forceDesktopGps, setForceDesktopGps] = useState(false);
   const [mapExpanded, setMapExpanded] = useState(false);
   const [pinInput, setPinInput] = useState("");
-  const [quoteItems, setQuoteItems] = useState<QuoteItem[]>([{ label: "Spare part / material", amount: 1500 }]);
+  const [quoteItems, setQuoteItems] = useState<QuoteItem[]>([]);
   const [newItemLabel, setNewItemLabel] = useState("");
   const [newItemAmount, setNewItemAmount] = useState("");
 
@@ -389,22 +389,35 @@ export default function ProviderJobPage() {
           )}
 
           {/* In-Progress: Quote Builder, Photos, Completion PIN */}
-          {job.status === "IN_PROGRESS" && (
+          {job.status === "IN_PROGRESS" && (() => {
+            const isHire = job.categoryId === "transport" || job.categoryId === "vehicle_sale";
+            return (
             <>
               <Card>
                 <CardHeader>
-                  <CardTitle className="text-base">On-Site Quote Builder (Optional)</CardTitle>
+                  <CardTitle className="text-base">
+                    {isHire ? "Extra Charges (Optional)" : "On-Site Quote Builder (Optional)"}
+                  </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-3">
                   {quoteItems.map((it, idx) => (
                     <div key={idx} className="flex items-center justify-between rounded-lg border px-3 py-2 text-sm">
                       <span>{it.label}</span>
-                      <span className="font-semibold">{formatLKR(it.amount)}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold">{formatLKR(it.amount)}</span>
+                        <button
+                          type="button"
+                          onClick={() => setQuoteItems((q) => q.filter((_, i) => i !== idx))}
+                          className="text-xs text-muted-foreground hover:text-destructive"
+                        >
+                          Remove
+                        </button>
+                      </div>
                     </div>
                   ))}
                   <div className="flex gap-2">
                     <Input
-                      placeholder="Item (e.g. Pipe elbow)"
+                      placeholder={isHire ? "e.g. Waiting time / Extra km / Toll" : "Item (e.g. Pipe elbow / Spare part)"}
                       value={newItemLabel}
                       onChange={(e) => setNewItemLabel(e.target.value)}
                       className="h-11"
@@ -429,51 +442,57 @@ export default function ProviderJobPage() {
                       <Plus className="size-4" />
                     </Button>
                   </div>
-                  <Button variant="secondary" className="h-11 w-full" onClick={sendQuote}>
-                    <Send className="size-4" /> Send Quote to Customer ({job.quote?.status ?? "Not sent"})
-                  </Button>
+                  {quoteItems.length > 0 && (
+                    <Button variant="secondary" className="h-11 w-full" onClick={sendQuote}>
+                      <Send className="size-4" /> Send {isHire ? "Extra Charge" : "Quote"} to Customer ({job.quote?.status ?? "Not sent"})
+                    </Button>
+                  )}
                 </CardContent>
               </Card>
 
               <Card>
                 <CardHeader>
-                  <CardTitle className="text-base">Before / After Photos & Completion PIN</CardTitle>
+                  <CardTitle className="text-base">
+                    {isHire ? "Completion PIN" : "Before / After Photos & Completion PIN"}
+                  </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  <div className="grid grid-cols-2 gap-3">
-                    {(["before", "after"] as const).map((kind) => {
-                      const src = kind === "before" ? job.beforePhoto : job.afterPhoto;
-                      return (
-                        <label
-                          key={kind}
-                          className="flex h-24 cursor-pointer flex-col items-center justify-center gap-1 overflow-hidden rounded-xl border-2 border-dashed text-xs text-muted-foreground hover:bg-muted"
-                        >
-                          {src ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={src} alt={kind} className="size-full object-cover" />
-                          ) : (
-                            <>
-                              <Camera className="size-5" />
-                              <span className="capitalize">{kind} Photo</span>
-                            </>
-                          )}
-                          <input
-                            type="file"
-                            accept="image/*"
-                            capture="environment"
-                            className="hidden"
-                            onChange={(e) => {
-                              const f = e.target.files?.[0];
-                              if (f) {
-                                const url = URL.createObjectURL(f);
-                                store.updateJob(job.id, kind === "before" ? { beforePhoto: url } : { afterPhoto: url });
-                              }
-                            }}
-                          />
-                        </label>
-                      );
-                    })}
-                  </div>
+                  {!isHire && (
+                    <div className="grid grid-cols-2 gap-3">
+                      {(["before", "after"] as const).map((kind) => {
+                        const src = kind === "before" ? job.beforePhoto : job.afterPhoto;
+                        return (
+                          <label
+                            key={kind}
+                            className="flex h-24 cursor-pointer flex-col items-center justify-center gap-1 overflow-hidden rounded-xl border-2 border-dashed text-xs text-muted-foreground hover:bg-muted"
+                          >
+                            {src ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={src} alt={kind} className="size-full object-cover" />
+                            ) : (
+                              <>
+                                <Camera className="size-5" />
+                                <span className="capitalize">{kind} Photo</span>
+                              </>
+                            )}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              capture="environment"
+                              className="hidden"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                if (f) {
+                                  const url = URL.createObjectURL(f);
+                                  store.updateJob(job.id, kind === "before" ? { beforePhoto: url } : { afterPhoto: url });
+                                }
+                              }}
+                            />
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   <div className="space-y-2">
                     <Label>Enter Customer&apos;s 4-Digit Completion PIN</Label>
@@ -489,7 +508,8 @@ export default function ProviderJobPage() {
                 </CardContent>
               </Card>
             </>
-          )}
+            );
+          })()}
 
           {job.status === "COMPLETED" && (
             <Card className="border-success/40 bg-success/5">
