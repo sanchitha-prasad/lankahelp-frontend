@@ -91,6 +91,9 @@ export type BackendJob = {
   scheduledFor?: string | null;
   customerLat: number;
   customerLng: number;
+  dropLat?: number | null;
+  dropLng?: number | null;
+  dropAddress?: string | null;
   providerLat: number;
   providerLng: number;
   status: string;
@@ -153,6 +156,9 @@ export function mapJob(j: BackendJob): Job {
     quantity: j.quantity,
     customerPhone: j.customerPhone,
     customerLocation: { lat: j.customerLat, lng: j.customerLng },
+    dropLocation:
+      typeof j.dropLat === "number" && typeof j.dropLng === "number" ? { lat: j.dropLat, lng: j.dropLng } : undefined,
+    dropAddress: j.dropAddress ?? undefined,
     landmark: j.landmark ?? "",
     providerLocation: { lat: j.providerLat, lng: j.providerLng },
     status: j.status as JobStatus,

@@ -425,6 +425,13 @@ export default function ProviderDashboardPage() {
                   {customerAddress ?? (alertJob.landmark || "GPS pin dropped")}
                   {customerAddress && alertJob.landmark ? ` (${alertJob.landmark})` : ""}
                 </p>
+                {alertJob.dropLocation && (
+                  <p className="text-xs">
+                    <span className="font-medium text-muted-foreground">Drop-off Destination: </span>
+                    {alertJob.dropAddress || `${alertJob.dropLocation.lat.toFixed(4)}, ${alertJob.dropLocation.lng.toFixed(4)}`}
+                    {` · Trip ${haversineKm(alertJob.customerLocation, alertJob.dropLocation).toFixed(1)} km`}
+                  </p>
+                )}
                 <p className="text-xs">
                   <span className="font-medium text-muted-foreground">Problem / Note: </span>
                   {alertJob.description || "Standard service request"}

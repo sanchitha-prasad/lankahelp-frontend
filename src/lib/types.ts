@@ -83,6 +83,8 @@ export type Job = {
   quantity: number;
   customerPhone: string;
   customerLocation: LatLng;
+  dropLocation?: LatLng;
+  dropAddress?: string;
   landmark: string;
   providerLocation: LatLng;
   status: JobStatus;

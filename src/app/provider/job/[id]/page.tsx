@@ -72,9 +72,10 @@ export default function ProviderJobPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  // Request Screen Wake Lock + stream real browser GPS over Socket.IO while EN_ROUTE
+  // Request Screen Wake Lock + stream real browser GPS over Socket.IO while EN_ROUTE (or IN_PROGRESS with drop-off)
+  const shouldStreamGps = Boolean(job && (job.status === "EN_ROUTE" || (job.status === "IN_PROGRESS" && job.dropLocation)));
   useEffect(() => {
-    if (!job || job.status !== "EN_ROUTE") return;
+    if (!shouldStreamGps) return;
     let lock: WakeLockSentinel | null = null;
     if ("wakeLock" in navigator) {
       navigator.wakeLock
@@ -127,11 +128,13 @@ export default function ProviderJobPage() {
       setWakeActive(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [job?.status, id, gpsRetry, forceDesktopGps]);
+  }, [shouldStreamGps, id, gpsRetry, forceDesktopGps]);
 
   const isEmergency = job ? (CATEGORIES.find((c) => c.id === job.categoryId)?.emergency ?? false) : true;
-  const showMap = Boolean(job && job.status !== "COMPLETED" && job.status !== "CANCELLED" && (isEmergency || mapExpanded));
-  const liveRoute = useLiveRoute(job?.providerLocation, job?.customerLocation, showMap);
+  const hasRideDrop = Boolean(job?.dropLocation);
+  const rideTarget = job && job.status === "IN_PROGRESS" && job.dropLocation ? job.dropLocation : job?.customerLocation;
+  const showMap = Boolean(job && job.status !== "COMPLETED" && job.status !== "CANCELLED" && (isEmergency || hasRideDrop || mapExpanded));
+  const liveRoute = useLiveRoute(job?.providerLocation, rideTarget, showMap);
 
   if (!store.hydrated) return <Skeleton className="m-4 h-96" />;
   if (!job) {
@@ -279,24 +282,37 @@ export default function ProviderJobPage() {
             </div>
           )}
 
-          {!isEmergency && (
+          {(!isEmergency || hasRideDrop) && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/30 p-3 text-sm">
               <div className="space-y-0.5">
-                <p className="font-medium">Customer Location</p>
-                <p className="text-xs text-muted-foreground">{job.landmark || "Pinned on map"}</p>
+                <p className="font-medium">
+                  {job.status === "IN_PROGRESS" && job.dropLocation ? "Drop-off Destination" : "Pickup Location"}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {job.status === "IN_PROGRESS" && job.dropLocation
+                    ? job.dropAddress || `${job.dropLocation.lat.toFixed(4)}, ${job.dropLocation.lng.toFixed(4)}`
+                    : job.landmark || "Pinned on map"}
+                </p>
+                {job.status !== "IN_PROGRESS" && job.dropLocation && (
+                  <p className="text-xs text-primary">
+                    Drop-off: {job.dropAddress || "Pinned"} ({haversineKm(job.customerLocation, job.dropLocation).toFixed(1)} km trip)
+                  </p>
+                )}
               </div>
               <div className="flex items-center gap-2">
                 <a
-                  href={`https://www.google.com/maps/dir/?api=1&destination=${job.customerLocation.lat},${job.customerLocation.lng}`}
+                  href={`https://www.google.com/maps/dir/?api=1&destination=${(rideTarget ?? job.customerLocation).lat},${(rideTarget ?? job.customerLocation).lng}`}
                   target="_blank"
                   rel="noreferrer"
                   className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
                 >
                   <Navigation className="size-3.5" /> Google Maps
                 </a>
-                <Button type="button" variant="ghost" size="sm" onClick={() => setMapExpanded((v) => !v)}>
-                  <MapPin className="size-3.5" /> {mapExpanded ? "Hide Map" : "Show Map"}
-                </Button>
+                {!isEmergency && !hasRideDrop && (
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setMapExpanded((v) => !v)}>
+                    <MapPin className="size-3.5" /> {mapExpanded ? "Hide Map" : "Show Map"}
+                  </Button>
+                )}
               </div>
             </div>
           )}
@@ -304,14 +320,20 @@ export default function ProviderJobPage() {
           {showMap && (
             <div className="relative h-52 overflow-hidden rounded-xl border">
               <MapView
-                center={job.customerLocation}
-                fitTo={[job.customerLocation, job.providerLocation]}
-                markers={[{ id: "veh", position: job.providerLocation, kind: "vehicle" }]}
-                userPin={{ position: job.customerLocation }}
-                route={liveRoute.polyline.length > 1 ? liveRoute.polyline : [job.providerLocation, job.customerLocation]}
+                center={rideTarget ?? job.customerLocation}
+                fitTo={[rideTarget ?? job.customerLocation, job.providerLocation]}
+                markers={[
+                  { id: "veh", position: job.providerLocation, kind: "vehicle" },
+                  ...(job.status === "IN_PROGRESS" && job.dropLocation
+                    ? [{ id: "pickup", position: job.customerLocation, kind: "provider" as const, tooltip: "Pickup" }]
+                    : []),
+                ]}
+                userPin={{ position: rideTarget ?? job.customerLocation }}
+                route={liveRoute.polyline.length > 1 ? liveRoute.polyline : [job.providerLocation, rideTarget ?? job.customerLocation]}
               />
-              {job.status === "EN_ROUTE" && liveRoute.durationMin !== null && liveRoute.distanceKm !== null && (
+              {shouldStreamGps && liveRoute.durationMin !== null && liveRoute.distanceKm !== null && (
                 <div className="absolute top-2.5 left-2.5 z-[400] rounded-lg bg-background/95 px-2.5 py-1.5 text-xs font-semibold shadow">
+                  {job.status === "IN_PROGRESS" && job.dropLocation ? "To Drop-off: " : "To Pickup: "}
                   {liveRoute.durationMin} min · {liveRoute.distanceKm.toFixed(1)} km
                 </div>
               )}

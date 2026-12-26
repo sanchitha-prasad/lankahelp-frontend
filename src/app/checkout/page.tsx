@@ -21,6 +21,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { AppHeader } from "@/components/app-header";
+import { MapView } from "@/components/map/map-view";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -37,13 +38,14 @@ import {
   CASH_BOOKING_FEE,
   calcPrice,
   formatLKR,
+  haversineKm,
   isNight,
   randomPin,
   validateNIC,
   validateSLPhone,
 } from "@/lib/pricing";
 import { useStore } from "@/lib/store";
-import type { PaymentMethod } from "@/lib/types";
+import type { LatLng, PaymentMethod } from "@/lib/types";
 import { useCustomerLocation } from "@/lib/use-location";
 import { useProviderById } from "@/lib/use-providers";
 import { cn } from "@/lib/utils";
@@ -74,6 +76,27 @@ function Checkout() {
   const [nic, setNic] = useState("");
   const [selfie, setSelfie] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const isTransport = service?.categoryId === "transport";
+  const [dropLocation, setDropLocation] = useState<LatLng | null>(null);
+  const [dropQuery, setDropQuery] = useState("");
+  const [dropResults, setDropResults] = useState<{ id: string; label: string; lat: number; lng: number }[]>([]);
+  const [dropAddress, setDropAddress] = useState("");
+
+  useEffect(() => {
+    const q = dropQuery.trim();
+    if (!isTransport || q.length < 2) {
+      setDropResults([]);
+      return;
+    }
+    const tm = setTimeout(() => {
+      fetch(`/api/geocode?q=${encodeURIComponent(q)}`)
+        .then((r) => (r.ok ? r.json() : { results: [] }))
+        .then((d: { results?: { id: string; label: string; lat: number; lng: number }[] }) => setDropResults(d.results ?? []))
+        .catch(() => {});
+    }, 350);
+    return () => clearTimeout(tm);
+  }, [dropQuery, isTransport]);
 
   const isEmergency = service ? (CATEGORIES.find((c) => c.id === service.categoryId)?.emergency ?? false) : true;
   const [scheduleSlot, setScheduleSlot] = useState<string>(isEmergency ? "NOW" : "Today · 1 PM – 5 PM");
@@ -169,6 +192,9 @@ function Checkout() {
           customerPhone: phone,
           customerLat: loc.position.lat,
           customerLng: loc.position.lng,
+          ...(isTransport && dropLocation
+            ? { dropLat: dropLocation.lat, dropLng: dropLocation.lng, dropAddress: dropAddress || undefined }
+            : {}),
           landmark: loc.landmark,
           description,
           scheduledFor,
@@ -211,6 +237,7 @@ function Checkout() {
         quantity: qty,
         customerPhone: phone,
         customerLocation: loc.position,
+        ...(isTransport && dropLocation ? { dropLocation, dropAddress: dropAddress || undefined } : {}),
         landmark: loc.landmark,
         providerLocation: provider.location,
         status: "REQUESTED",
@@ -422,6 +449,67 @@ function Checkout() {
                   </span>
                 </div>
               </div>
+
+              {isTransport && (
+                <>
+                  <Separator />
+                  <div className="space-y-2">
+                    <Label htmlFor="chk-drop">5. Drop-off Destination</Label>
+                    <Input
+                      id="chk-drop"
+                      value={dropQuery}
+                      onChange={(e) => setDropQuery(e.target.value)}
+                      placeholder="Search drop-off town / place, or tap the map below"
+                      className="h-11"
+                    />
+                    {dropResults.length > 0 && (
+                      <div className="max-h-36 overflow-y-auto rounded-lg border bg-background">
+                        {dropResults.map((r) => (
+                          <button
+                            key={r.id}
+                            type="button"
+                            onClick={() => {
+                              setDropLocation({ lat: r.lat, lng: r.lng });
+                              setDropAddress(r.label);
+                              setDropQuery(r.label);
+                              setDropResults([]);
+                            }}
+                            className="block w-full border-b px-3 py-2 text-left text-xs last:border-b-0 hover:bg-muted"
+                          >
+                            {r.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <div className="h-44 overflow-hidden rounded-xl border">
+                      <MapView
+                        center={dropLocation ?? loc.position}
+                        fitTo={dropLocation ? [loc.position, dropLocation] : undefined}
+                        markers={[{ id: "pickup", position: loc.position, kind: "provider", tooltip: "Pickup" }]}
+                        userPin={{
+                          position: dropLocation ?? { lat: loc.position.lat + 0.01, lng: loc.position.lng + 0.01 },
+                          draggable: true,
+                          onChange: (p) => {
+                            setDropLocation(p);
+                            fetch(`/api/geocode?lat=${p.lat}&lng=${p.lng}`)
+                              .then((res) => (res.ok ? res.json() : null))
+                              .then((d: { label?: string | null } | null) => {
+                                if (d?.label) setDropAddress(d.label);
+                              })
+                              .catch(() => {});
+                          },
+                        }}
+                        route={dropLocation ? [loc.position, dropLocation] : undefined}
+                      />
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {dropLocation
+                        ? `Drop-off: ${dropAddress || `${dropLocation.lat.toFixed(4)}, ${dropLocation.lng.toFixed(4)}`} · Trip ~${haversineKm(loc.position, dropLocation).toFixed(1)} km`
+                        : "Tap the map or search above to set your drop-off destination."}
+                    </p>
+                  </div>
+                </>
+              )}
             </CardContent>
           </Card>
         </div>

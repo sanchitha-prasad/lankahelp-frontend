@@ -120,8 +120,10 @@ export default function JobPage() {
   }, [job?.status, id, store]);
 
   const isEmergency = job ? (CATEGORIES.find((c) => c.id === job.categoryId)?.emergency ?? false) : true;
-  const showMap = job ? !["COMPLETED", "CANCELLED"].includes(job.status) && (isEmergency || mapExpanded) : false;
-  const liveRoute = useLiveRoute(job?.providerLocation, job?.customerLocation, showMap);
+  const hasRideDrop = Boolean(job?.dropLocation);
+  const rideTarget = job && job.status === "IN_PROGRESS" && job.dropLocation ? job.dropLocation : job?.customerLocation;
+  const showMap = job ? !["COMPLETED", "CANCELLED"].includes(job.status) && (isEmergency || hasRideDrop || mapExpanded) : false;
+  const liveRoute = useLiveRoute(job?.providerLocation, rideTarget, showMap);
 
   if (!store.hydrated || (!job && !loadedApi)) return <Skeleton className="m-4 h-96" />;
   if (!job || !provider || !service) {
@@ -132,7 +134,8 @@ export default function JobPage() {
     );
   }
 
-  const d = liveRoute.distanceKm ?? haversineKm(job.providerLocation, job.customerLocation);
+  const targetPos = rideTarget ?? job.customerLocation;
+  const d = liveRoute.distanceKm ?? haversineKm(job.providerLocation, targetPos);
   const etaMin = liveRoute.durationMin ?? etaMinutes(d);
   const quotePending = job.quote?.status === "PENDING";
 
@@ -143,15 +146,22 @@ export default function JobPage() {
         {showMap && (
           <section className="relative h-[38dvh] shrink-0 md:h-auto md:flex-1">
             <MapView
-              center={job.customerLocation}
-              fitTo={[job.customerLocation, job.providerLocation]}
-              markers={[{ id: "veh", position: job.providerLocation, kind: "vehicle" }]}
-              userPin={{ position: job.customerLocation }}
-              route={liveRoute.polyline.length > 1 ? liveRoute.polyline : [job.providerLocation, job.customerLocation]}
+              center={targetPos}
+              fitTo={[targetPos, job.providerLocation]}
+              markers={[
+                { id: "veh", position: job.providerLocation, kind: "vehicle" },
+                ...(job.status === "IN_PROGRESS" && job.dropLocation
+                  ? [{ id: "pickup", position: job.customerLocation, kind: "provider" as const, tooltip: "Pickup" }]
+                  : []),
+              ]}
+              userPin={{ position: targetPos }}
+              route={liveRoute.polyline.length > 1 ? liveRoute.polyline : [job.providerLocation, targetPos]}
             />
-            {job.status === "EN_ROUTE" && (
+            {(job.status === "EN_ROUTE" || (job.status === "IN_PROGRESS" && job.dropLocation)) && (
               <div className="absolute top-3 left-3 z-[400] rounded-xl bg-background/95 px-3 py-2 shadow-lg">
-                <p className="text-xs text-muted-foreground">ETA</p>
+                <p className="text-xs text-muted-foreground">
+                  {job.status === "IN_PROGRESS" && job.dropLocation ? "Trip to Drop-off" : "Pickup ETA"}
+                </p>
                 <p className="text-lg font-bold">
                   {etaMin} {t("min")} <span className="text-sm font-normal text-muted-foreground">· {d.toFixed(1)} km</span>
                 </p>
