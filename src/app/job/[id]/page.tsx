@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Car, CheckCircle2, FlaskConical, Loader2, MessageCircle, Phone, Receipt, Star, X } from "lucide-react";
+import { CalendarClock, Car, CheckCircle2, FlaskConical, Loader2, MapPin, MessageCircle, Phone, Receipt, Star, X } from "lucide-react";
 import { AppHeader } from "@/components/app-header";
 import { JobSteps, STATUS_LABEL, jobTotal } from "@/components/job-steps";
 import { MapView } from "@/components/map/map-view";
@@ -19,7 +19,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch, getSocket, mapJob, mapProvider, mapService, type BackendJob } from "@/lib/api";
 import { IS_DEMO } from "@/lib/config";
 import { useT } from "@/lib/i18n";
-import { getProvider } from "@/lib/mock-data";
+import { CATEGORIES, getProvider } from "@/lib/mock-data";
 import { etaMinutes, formatLKR, haversineKm } from "@/lib/pricing";
 import { useStore } from "@/lib/store";
 import { useLiveRoute } from "@/lib/use-live-route";
@@ -39,6 +39,7 @@ export default function JobPage() {
   const provider = apiProvider ?? (job ? getProvider(job.providerId) : undefined);
   const service = apiService ?? provider?.services.find((s) => s.id === job?.serviceId);
   const [rating, setRating] = useState(0);
+  const [mapExpanded, setMapExpanded] = useState(false);
   const confirmedOrder = useRef<string | null>(null);
 
   // Confirm PayHere Sandbox return on localhost
@@ -118,7 +119,8 @@ export default function JobPage() {
     return () => clearTimeout(tm);
   }, [job?.status, id, store]);
 
-  const showMap = job ? !["COMPLETED", "CANCELLED"].includes(job.status) : false;
+  const isEmergency = job ? (CATEGORIES.find((c) => c.id === job.categoryId)?.emergency ?? false) : true;
+  const showMap = job ? !["COMPLETED", "CANCELLED"].includes(job.status) && (isEmergency || mapExpanded) : false;
   const liveRoute = useLiveRoute(job?.providerLocation, job?.customerLocation, showMap);
 
   if (!store.hydrated || (!job && !loadedApi)) return <Skeleton className="m-4 h-96" />;
@@ -158,12 +160,25 @@ export default function JobPage() {
           </section>
         )}
 
-        <section className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 md:w-[440px] md:flex-none md:border-r">
+        <section className={cn("min-h-0 flex-1 space-y-4 overflow-y-auto p-4", showMap ? "md:w-[440px] md:flex-none md:border-r" : "mx-auto w-full max-w-2xl")}>
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <h1 className="text-lg font-bold">{STATUS_LABEL[job.status]}</h1>
               <span className="font-mono text-xs text-muted-foreground">#{job.id}</span>
             </div>
+            {(job.scheduledFor || !isEmergency) && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-xs">
+                <span className="flex items-center gap-1.5 font-medium">
+                  <CalendarClock className="size-3.5 text-primary" />
+                  {job.scheduledFor ? `Scheduled: ${job.scheduledFor}` : "Urgent / Now"}
+                </span>
+                {!["COMPLETED", "CANCELLED"].includes(job.status) && !isEmergency && (
+                  <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setMapExpanded((v) => !v)}>
+                    <MapPin className="size-3.5" /> {mapExpanded ? "Hide Map" : "Show Live Map"}
+                  </Button>
+                )}
+              </div>
+            )}
             {job.status !== "CANCELLED" && <JobSteps status={job.status} />}
           </div>
 

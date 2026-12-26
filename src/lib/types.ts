@@ -95,6 +95,7 @@ export type Job = {
   afterPhoto?: string;
   rating?: number;
   description?: string;
+  scheduledFor?: string;
   createdAt: number;
 };
 

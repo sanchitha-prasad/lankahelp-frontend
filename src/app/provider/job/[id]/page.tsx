@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Camera, CheckCircle2, Eye, MapPin, Navigation, Plus, Send, ShieldCheck } from "lucide-react";
+import { CalendarClock, Camera, CheckCircle2, Eye, MapPin, Navigation, Plus, Send, ShieldCheck } from "lucide-react";
 import { AppHeader } from "@/components/app-header";
 import { JobSteps, STATUS_LABEL } from "@/components/job-steps";
 import { MapView } from "@/components/map/map-view";
@@ -19,6 +19,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch, getSocket, mapJob, type BackendJob } from "@/lib/api";
 import { IS_DEMO } from "@/lib/config";
+import { CATEGORIES } from "@/lib/mock-data";
 import { formatLKR, haversineKm } from "@/lib/pricing";
 import { useStore } from "@/lib/store";
 import { useLiveRoute } from "@/lib/use-live-route";
@@ -35,6 +36,7 @@ export default function ProviderJobPage() {
   const [gpsState, setGpsState] = useState<"locating" | "ok" | "denied" | "error">("locating");
   const [gpsAccuracy, setGpsAccuracy] = useState<number | null>(null);
   const [gpsRetry, setGpsRetry] = useState(0);
+  const [mapExpanded, setMapExpanded] = useState(false);
   const [pinInput, setPinInput] = useState("");
   const [quoteItems, setQuoteItems] = useState<QuoteItem[]>([{ label: "Spare part / material", amount: 1500 }]);
   const [newItemLabel, setNewItemLabel] = useState("");
@@ -111,7 +113,9 @@ export default function ProviderJobPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job?.status, id, gpsRetry]);
 
-  const liveRoute = useLiveRoute(job?.providerLocation, job?.customerLocation, Boolean(job && job.status !== "COMPLETED" && job.status !== "CANCELLED"));
+  const isEmergency = job ? (CATEGORIES.find((c) => c.id === job.categoryId)?.emergency ?? false) : true;
+  const showMap = Boolean(job && job.status !== "COMPLETED" && job.status !== "CANCELLED" && (isEmergency || mapExpanded));
+  const liveRoute = useLiveRoute(job?.providerLocation, job?.customerLocation, showMap);
 
   if (!store.hydrated) return <Skeleton className="m-4 h-96" />;
   if (!job) {
@@ -195,6 +199,11 @@ export default function ProviderJobPage() {
               <p className="text-xs text-muted-foreground">
                 Job #{job.id} · Customer: +94 {job.customerPhone}
               </p>
+              {job.scheduledFor && (
+                <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-primary">
+                  <CalendarClock className="size-3.5" /> Scheduled: {job.scheduledFor}
+                </p>
+              )}
             </div>
             <SosButton details={`Provider SOS on Job #${job.id}`} />
           </div>
@@ -241,20 +250,44 @@ export default function ProviderJobPage() {
             </div>
           )}
 
-          <div className="relative h-52 overflow-hidden rounded-xl border">
-            <MapView
-              center={job.customerLocation}
-              fitTo={[job.customerLocation, job.providerLocation]}
-              markers={[{ id: "veh", position: job.providerLocation, kind: "vehicle" }]}
-              userPin={{ position: job.customerLocation }}
-              route={liveRoute.polyline.length > 1 ? liveRoute.polyline : [job.providerLocation, job.customerLocation]}
-            />
-            {job.status === "EN_ROUTE" && liveRoute.durationMin !== null && liveRoute.distanceKm !== null && (
-              <div className="absolute top-2.5 left-2.5 z-[400] rounded-lg bg-background/95 px-2.5 py-1.5 text-xs font-semibold shadow">
-                {liveRoute.durationMin} min · {liveRoute.distanceKm.toFixed(1)} km
+          {!isEmergency && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/30 p-3 text-sm">
+              <div className="space-y-0.5">
+                <p className="font-medium">Customer Location</p>
+                <p className="text-xs text-muted-foreground">{job.landmark || "Pinned on map"}</p>
               </div>
-            )}
-          </div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={`https://www.google.com/maps/dir/?api=1&destination=${job.customerLocation.lat},${job.customerLocation.lng}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+                >
+                  <Navigation className="size-3.5" /> Google Maps
+                </a>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setMapExpanded((v) => !v)}>
+                  <MapPin className="size-3.5" /> {mapExpanded ? "Hide Map" : "Show Map"}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {showMap && (
+            <div className="relative h-52 overflow-hidden rounded-xl border">
+              <MapView
+                center={job.customerLocation}
+                fitTo={[job.customerLocation, job.providerLocation]}
+                markers={[{ id: "veh", position: job.providerLocation, kind: "vehicle" }]}
+                userPin={{ position: job.customerLocation }}
+                route={liveRoute.polyline.length > 1 ? liveRoute.polyline : [job.providerLocation, job.customerLocation]}
+              />
+              {job.status === "EN_ROUTE" && liveRoute.durationMin !== null && liveRoute.distanceKm !== null && (
+                <div className="absolute top-2.5 left-2.5 z-[400] rounded-lg bg-background/95 px-2.5 py-1.5 text-xs font-semibold shadow">
+                  {liveRoute.durationMin} min · {liveRoute.distanceKm.toFixed(1)} km
+                </div>
+              )}
+            </div>
+          )}
 
           {job.status === "EN_ROUTE" && (
             <div className="grid gap-2 sm:grid-cols-2">

@@ -88,6 +88,7 @@ export type BackendJob = {
   quantity: number;
   description?: string | null;
   landmark?: string | null;
+  scheduledFor?: string | null;
   customerLat: number;
   customerLng: number;
   providerLat: number;
@@ -172,6 +173,7 @@ export function mapJob(j: BackendJob): Job {
     afterPhoto: j.afterPhotoUrl ?? undefined,
     rating: j.rating ?? undefined,
     description: j.description ?? undefined,
+    scheduledFor: j.scheduledFor ?? undefined,
     createdAt: new Date(j.createdAt).getTime(),
   };
 }

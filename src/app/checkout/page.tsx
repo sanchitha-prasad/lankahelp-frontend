@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import {
   ArrowLeft,
   BadgeCheck,
+  CalendarClock,
   Camera,
   CheckCircle2,
   CreditCard,
@@ -31,7 +32,7 @@ import { Separator } from "@/components/ui/separator";
 import { apiFetch, mapJob, submitPayHereCheckout, type BackendJob, type PayHereInitResponse } from "@/lib/api";
 import { IS_DEMO } from "@/lib/config";
 import { useT } from "@/lib/i18n";
-import { BENCHMARKS } from "@/lib/mock-data";
+import { BENCHMARKS, CATEGORIES } from "@/lib/mock-data";
 import {
   CASH_BOOKING_FEE,
   calcPrice,
@@ -73,6 +74,19 @@ function Checkout() {
   const [nic, setNic] = useState("");
   const [selfie, setSelfie] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const isEmergency = service ? (CATEGORIES.find((c) => c.id === service.categoryId)?.emergency ?? false) : true;
+  const [scheduleSlot, setScheduleSlot] = useState<string>(isEmergency ? "NOW" : "Today · 1 PM – 5 PM");
+  const [customDate, setCustomDate] = useState("");
+  const [customTime, setCustomTime] = useState("10:00");
+  const scheduledFor =
+    scheduleSlot === "NOW"
+      ? undefined
+      : scheduleSlot === "CUSTOM"
+        ? customDate
+          ? `${customDate} ${customTime}`
+          : undefined
+        : scheduleSlot;
 
   if (!provider || !service) {
     return (
@@ -157,6 +171,7 @@ function Checkout() {
           customerLng: loc.position.lng,
           landmark: loc.landmark,
           description,
+          scheduledFor,
           quantity: qty,
           paymentMethod: method,
         }),
@@ -204,6 +219,7 @@ function Checkout() {
         price,
         paymentMethod: method,
         description,
+        scheduledFor,
       });
       toast.success("Request sent to " + provider.name);
       router.push(`/job/${job.id}`);
@@ -352,7 +368,44 @@ function Checkout() {
               <Separator />
 
               <div className="space-y-2">
-                <Label htmlFor="chk-landmark">3. {t("landmarkOptional")}</Label>
+                <Label className="flex items-center gap-1.5">
+                  <CalendarClock className="size-4 text-primary" /> 3. When do you need this?
+                </Label>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { id: "NOW", label: "Now (Urgent)" },
+                    { id: "Today · 1 PM – 5 PM", label: "Today 1–5 PM" },
+                    { id: "Tomorrow · 8 AM – 12 PM", label: "Tomorrow Morning" },
+                    { id: "Tomorrow · 1 PM – 5 PM", label: "Tomorrow Afternoon" },
+                    { id: "CUSTOM", label: "Pick Date & Time" },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setScheduleSlot(opt.id)}
+                      className={cn(
+                        "rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
+                        scheduleSlot === opt.id
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "bg-background hover:bg-muted"
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                {scheduleSlot === "CUSTOM" && (
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <Input type="date" value={customDate} onChange={(e) => setCustomDate(e.target.value)} className="h-10" />
+                    <Input type="time" value={customTime} onChange={(e) => setCustomTime(e.target.value)} className="h-10" />
+                  </div>
+                )}
+              </div>
+
+              <Separator />
+
+              <div className="space-y-2">
+                <Label htmlFor="chk-landmark">4. {t("landmarkOptional")}</Label>
                 <Input
                   id="chk-landmark"
                   value={loc.landmark}
@@ -380,6 +433,7 @@ function Checkout() {
               <CardTitle>{t("priceBreakdown")}</CardTitle>
               <CardDescription>
                 {service.title} · {provider.name}
+                {scheduledFor ? ` · ${scheduledFor}` : " · Now (Urgent)"}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-2 text-sm">
