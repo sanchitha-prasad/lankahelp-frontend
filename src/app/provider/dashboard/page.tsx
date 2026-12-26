@@ -23,8 +23,9 @@ import { Switch } from "@/components/ui/switch";
 import { apiFetch, getSocket, mapJob, type BackendJob } from "@/lib/api";
 import { IS_DEMO } from "@/lib/config";
 import { useT } from "@/lib/i18n";
-import { formatLKR, randomPin } from "@/lib/pricing";
+import { formatLKR, haversineKm, randomPin } from "@/lib/pricing";
 import { useStore } from "@/lib/store";
+import type { LatLng } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export default function ProviderDashboardPage() {
@@ -35,6 +36,9 @@ export default function ProviderDashboardPage() {
   const [countdown, setCountdown] = useState(60);
   const [locQuery, setLocQuery] = useState("");
   const [locResults, setLocResults] = useState<{ id: string; label: string; lat: number; lng: number }[]>([]);
+  const [customerAddress, setCustomerAddress] = useState<string | null>(null);
+  const [startLocation, setStartLocation] = useState<LatLng>(provider.baseLocation);
+  const [pickingStart, setPickingStart] = useState(false);
 
   useEffect(() => {
     const q = locQuery.trim();
@@ -118,8 +122,23 @@ export default function ProviderDashboardPage() {
     if (requestedJob && provider.online) {
       setAlertJobId(requestedJob.id);
       setCountdown(60);
+      setStartLocation(provider.baseLocation);
+      setPickingStart(false);
     }
-  }, [requestedJob, provider.online]);
+  }, [requestedJob, provider.online, provider.baseLocation]);
+
+  useEffect(() => {
+    if (!alertJobId) return;
+    const j = jobs[alertJobId];
+    if (!j) return;
+    setCustomerAddress(null);
+    fetch(`/api/geocode?lat=${j.customerLocation.lat}&lng=${j.customerLocation.lng}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { label?: string | null } | null) => {
+        if (d?.label) setCustomerAddress(d.label);
+      })
+      .catch(() => {});
+  }, [alertJobId, jobs]);
 
   useEffect(() => {
     if (!alertJobId) return;
@@ -378,18 +397,81 @@ export default function ProviderDashboardPage() {
           {alertJob && (
             <div className="space-y-3">
               <Progress value={(countdown / 60) * 100} />
-              <div className="h-36 overflow-hidden rounded-xl border">
-                <MapView center={alertJob.customerLocation} zoom={14} userPin={{ position: alertJob.customerLocation }} />
+              <div className="h-40 overflow-hidden rounded-xl border">
+                {pickingStart ? (
+                  <MapView
+                    center={startLocation}
+                    fitTo={[startLocation, alertJob.customerLocation]}
+                    markers={[{ id: "cust", position: alertJob.customerLocation, kind: "customer", tooltip: "Customer" }]}
+                    userPin={{ position: startLocation, draggable: true, onChange: setStartLocation }}
+                  />
+                ) : (
+                  <MapView
+                    center={alertJob.customerLocation}
+                    fitTo={[startLocation, alertJob.customerLocation]}
+                    markers={[{ id: "start", position: startLocation, kind: "vehicle", tooltip: "Your Start" }]}
+                    userPin={{ position: alertJob.customerLocation }}
+                  />
+                )}
               </div>
-              <div className="space-y-1.5 rounded-xl bg-muted/50 p-3 text-sm">
+
+              <div className="space-y-2 rounded-xl bg-muted/50 p-3 text-sm">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold">{t(`cat_${alertJob.categoryId}`)}</span>
                   <span className="font-bold text-success">{formatLKR(alertJob.price.base + alertJob.price.surcharge)}</span>
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  Location: {alertJob.landmark || "GPS pin dropped"}
+                <p className="text-xs">
+                  <span className="font-medium text-muted-foreground">Customer Address: </span>
+                  {customerAddress ?? (alertJob.landmark || "GPS pin dropped")}
+                  {customerAddress && alertJob.landmark ? ` (${alertJob.landmark})` : ""}
                 </p>
-                {alertJob.description && <p className="text-xs">Note: {alertJob.description}</p>}
+                <p className="text-xs">
+                  <span className="font-medium text-muted-foreground">Problem / Note: </span>
+                  {alertJob.description || "Standard service request"}
+                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span>
+                    <span className="font-medium text-muted-foreground">When: </span>
+                    {alertJob.scheduledFor || "Now (Urgent)"}
+                  </span>
+                  <span className="font-semibold text-primary">
+                    {haversineKm(startLocation, alertJob.customerLocation).toFixed(1)} km from your start
+                  </span>
+                </div>
+
+                <div className="rounded-lg border bg-background p-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      <b>Your Start:</b>{" "}
+                      {startLocation.lat === provider.baseLocation.lat && startLocation.lng === provider.baseLocation.lng
+                        ? `Saved Workshop (${provider.baseTown})`
+                        : `Custom pin (${startLocation.lat.toFixed(4)}, ${startLocation.lng.toFixed(4)})`}
+                    </span>
+                    <div className="flex gap-1.5">
+                      <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => setPickingStart((v) => !v)}>
+                        <MapPin className="size-3" /> {pickingStart ? "Done Picking" : "Change Start"}
+                      </Button>
+                      {(startLocation.lat !== provider.baseLocation.lat || startLocation.lng !== provider.baseLocation.lng) && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 px-2 text-xs"
+                          onClick={() => {
+                            setStartLocation(provider.baseLocation);
+                            setPickingStart(false);
+                          }}
+                        >
+                          Reset
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  <p className="mt-1 text-[11px] text-muted-foreground">
+                    Why we don&apos;t auto-use PC Wi-Fi: computer Wi-Fi/IP location can be 5–50 km off and give wrong km &amp; ETA. Confirm your workshop pin or drag the pin if departing elsewhere.
+                  </p>
+                </div>
+
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   <Badge className="bg-success/15 text-success">
                     <ShieldCheck className="mr-1 size-3" /> +94 Phone OTP Verified
@@ -430,9 +512,9 @@ export default function ProviderDashboardPage() {
                 if (!alertJob) return;
                 await apiFetch(`/api/jobs/${alertJob.id}/status`, {
                   method: "PATCH",
-                  body: JSON.stringify({ status: "EN_ROUTE" }),
+                  body: JSON.stringify({ status: "EN_ROUTE", lat: startLocation.lat, lng: startLocation.lng }),
                 }).catch(() => {});
-                updateJob(alertJob.id, { status: "EN_ROUTE" });
+                updateJob(alertJob.id, { status: "EN_ROUTE", providerLocation: startLocation });
                 setAlertJobId(null);
                 router.push(`/provider/job/${alertJob.id}`);
               }}
