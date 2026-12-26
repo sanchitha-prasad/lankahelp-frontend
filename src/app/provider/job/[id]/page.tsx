@@ -33,7 +33,7 @@ export default function ProviderJobPage() {
   const job = store.jobs[id];
 
   const [wakeActive, setWakeActive] = useState(false);
-  const [gpsState, setGpsState] = useState<"locating" | "ok" | "denied" | "error">("locating");
+  const [gpsState, setGpsState] = useState<"locating" | "ok" | "coarse" | "denied" | "error">("locating");
   const [gpsAccuracy, setGpsAccuracy] = useState<number | null>(null);
   const [gpsRetry, setGpsRetry] = useState(0);
   const [mapExpanded, setMapExpanded] = useState(false);
@@ -90,10 +90,16 @@ export default function ProviderJobPage() {
       setGpsState("locating");
       watchId = navigator.geolocation.watchPosition(
         (pos) => {
+          const acc = Math.round(pos.coords.accuracy);
+          setGpsAccuracy(acc);
+          // Ignore coarse desktop Wi-Fi/IP fixes (> 500 m) so km & ETA stay on the provider's saved workshop pin
+          if (pos.coords.accuracy > 500) {
+            setGpsState("coarse");
+            return;
+          }
           const lat = pos.coords.latitude;
           const lng = pos.coords.longitude;
           setGpsState("ok");
-          setGpsAccuracy(Math.round(pos.coords.accuracy));
           store.updateJob(id, { providerLocation: { lat, lng } });
           sock.emit("gps:update", { jobId: id, lat, lng });
         },
@@ -223,6 +229,11 @@ export default function ProviderJobPage() {
                   {gpsState === "ok" && (
                     <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                       GPS active{gpsAccuracy !== null ? ` (±${gpsAccuracy} m)` : ""}
+                    </span>
+                  )}
+                  {gpsState === "coarse" && (
+                    <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-400">
+                      Using workshop pin (Wi-Fi ±{gpsAccuracy ? `${(gpsAccuracy / 1000).toFixed(1)} km` : ">500 m"} ignored)
                     </span>
                   )}
                   {gpsState === "locating" && (
